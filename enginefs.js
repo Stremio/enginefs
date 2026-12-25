@@ -131,7 +131,10 @@ function createEngine(infoHash, options, cb)
             } else
                 peerSources = options.peerSearch.sources
 
-            new PeerSearch(peerSources, e.swarm, options.peerSearch);
+            // announce to trackers with the peer id the swarm uses on the wire (options.id, a 20-char
+            // spoofed client id); without it peer-search sends its fixed id. No port: the engine does not
+            // listen for incoming connections, so peer-search keeps announcing its default.
+            new PeerSearch(peerSources, e.swarm, Object.assign({ peerId: options.id }, options.peerSearch));
         }
         if (isNew && options.swarmCap) {
             var updater = updateSwarmCap.bind(null, e, options.swarmCap);
