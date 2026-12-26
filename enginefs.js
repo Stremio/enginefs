@@ -335,7 +335,7 @@ function openPath(path, trackers, fileMustInclude, cb)
                     return true;
                   }
                 })
-                if (isNaN(i)) return cb(new Error("Cannot parse path: info hash received, but invalid file index or file name"));
+                if (isNaN(i)) return cb(notFound("Cannot parse path: info hash received, but invalid file index or file name"));
             } else if (i === -1) {
                 var engineStats = getStatistics(engine)
                 if (engineStats.files) {
@@ -345,7 +345,7 @@ function openPath(path, trackers, fileMustInclude, cb)
                 }
             }
 
-            if (! engine.files[i]) return cb(new Error("Torrent does not contain file with index "+i));
+            if (! engine.files[i]) return cb(notFound("Torrent does not contain file with index "+i));
             
             cb(null, engine.files[i], engine);
         });
@@ -360,7 +360,17 @@ function openPath(path, trackers, fileMustInclude, cb)
         return cb(new Error("Not implemented yet"));
     }
     
-    cb(new Error("Cannot parse path"));
+    cb(notFound("Cannot parse path"));
+}
+
+// Errors caused by the request path, not by the server: answered with 404 and
+// logged as one line (a stack trace per stray request used to flood the log
+// the desktop shell attaches to crash reports).
+function notFound(message)
+{
+    var err = new Error(message);
+    err.statusCode = 404;
+    return err;
 }
 
 /* Basic routes
@@ -472,7 +482,12 @@ function handleTorrent(req, res, next) {
     var fileMustInclude = parseFileMustInclude(u.query.f && [].concat(u.query.f))
     openPath(u.pathname, trackers, fileMustInclude, function(err, handle, e)
     {
-        if (err) { console.error(err); res.statusCode = 500; return res.end(); }
+        if (err) {
+            res.statusCode = err.statusCode || 500;
+            if (res.statusCode >= 500) console.error(err);
+            else console.error("enginefs: " + res.statusCode + " " + err.message);
+            return res.end();
+        }
 
         if (u.query.external) {
             res.statusCode = 307;

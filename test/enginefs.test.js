@@ -133,8 +133,41 @@ test("a path segment that only contains an info hash is rejected", function() {
     nextFiles = { files: [{ name: "movie.mkv", length: 100 }] };
     return withServer(function(base) {
         return fetch(base + "/xyz" + ih + "abc/0").then(function(res) {
-            assert.strictEqual(res.status, 500);
+            assert.strictEqual(res.status, 404);
             assert.strictEqual(EngineFS.exists("xyz" + ih + "abc"), false, "no engine is created for the bogus hash");
+        });
+    });
+});
+
+test("a path that is not a torrent gets 404", function() {
+    return withServer(function(base) {
+        return fetch(base + "/not-a-hash/0").then(function(res) {
+            assert.strictEqual(res.status, 404);
+        });
+    });
+});
+
+test("a file index the torrent does not have gets 404", function() {
+    var ih = hash("9");
+    nextFiles = { files: [{ name: "movie.mkv", length: 100 }] };
+    return withServer(function(base) {
+        return fetch(base + "/" + ih + "/5").then(function(res) {
+            assert.strictEqual(res.status, 404);
+        });
+    });
+});
+
+test("?download=1 with a non-ASCII file name sets an encoded Content-Disposition", function() {
+    var ih = hash("6");
+    var name = "\u0424\u0438\u043b\u044c\u043c \u00ab1080p\u00bb\t\"x\".mkv";
+    nextFiles = { files: [{ name: name, length: 100 }] };
+    return withServer(function(base) {
+        return fetch(base + "/" + ih + "/0?download=1").then(function(res) {
+            assert.strictEqual(res.status, 200);
+            var cd = res.headers.get("content-disposition");
+            assert.match(cd, /^attachment; filename=".*"; filename\*=UTF-8''/);
+            assert.strictEqual(decodeURIComponent(cd.split("UTF-8''")[1]), name);
+            return res.arrayBuffer();
         });
     });
 });
