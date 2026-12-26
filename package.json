@@ -18,7 +18,7 @@
     "mime": "^1.2.11",
     "node-fetch": "^2.1.2",
     "parse-torrent-file": "4.0.x",
-    "peer-search": "git+ssh://git@github.com/Ivshti/peer-search#845a0d453fc4ec382e3b82b7cd5ba6d1985eed0c",
+    "peer-search": "git+ssh://git@github.com/Ivshti/peer-search#460371b0b1da5686dcbdde79d5e9a0152779b447",
     "pump": "^1.0.0",
     "range-parser": "^1.0.0",
     "router": "1.3.x",
