@@ -492,8 +492,6 @@ function handleTorrent(req, res, next) {
     res.on("close", function() { gone = true });
     openPath(u.pathname, trackers, fileMustInclude, function(err, handle, e)
     {
-        // the client left while we were waiting for the metadata. 'close' won't come again, so a stream opened now would never be closed
-        if (gone) return;
         if (err) {
             res.statusCode = err.statusCode || 500;
             if (res.statusCode >= 500) console.error(err);
@@ -518,6 +516,8 @@ function handleTorrent(req, res, next) {
         };
         res.on("finish", emitClose);
         res.on("close", emitClose);
+        // the client left while we were waiting for the metadata, and 'close' won't come again: same as a player that closes now
+        if (gone) return emitClose();
 
         req.connection.setTimeout(24*60*60*1000);
         //req.connection.setTimeout(0);
