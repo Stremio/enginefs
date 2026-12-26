@@ -67,7 +67,8 @@ function parseFileMustInclude(list)
 
 // TODO Provide option for those to be changed
 EngineFS.STREAM_TIMEOUT = 30*1000; // how long must a stream be unused to be considered 'inactive'
-EngineFS.ENGINE_TIMEOUT = 60*1000; 
+EngineFS.ENGINE_TIMEOUT = 60*1000;
+EngineFS.UNUSED_ENGINE_TIMEOUT = 10*60*1000; // same, for an engine that was requested but never streamed from
 
 var engines = { };
 
@@ -224,9 +225,11 @@ function removeEngine(infoHash, cb)
         if (cb) cb()
         return;
     }
-    engines[infoHash.toLowerCase()].destroy(function() {
+    // no longer listed while it closes its files: a request that comes now needs a new engine, and a second removal must not close it again
+    var e = engines[infoHash.toLowerCase()];
+    delete engines[infoHash.toLowerCase()];
+    e.destroy(function() {
         Emit(["engine-destroyed", infoHash])
-        delete engines[infoHash.toLowerCase()];
         if (cb) cb();
     });
 }
@@ -312,6 +315,7 @@ function openPath(path, trackers, fileMustInclude, cb)
         createEngine(infoHash, opts, function(err, engine)
         {
             if (err) return cb(err);
+            if (! engine) return cb(notFound("Engine was removed"));
 
             if ((fileMustInclude || []).length) {
                 // we prefer fileMustInclude over fileIdx
@@ -391,6 +395,7 @@ router.get("/stats.json", function(req, res) {
 router.all("/:infoHash/create", function(req, res) {
     var ih = req.params.infoHash.toLowerCase();
     var body = req.body || { }
+    if (ih.match(IH_REGEX)) holdEngine(ih, res);
 
     createEngine(ih, body, function() {
         res.writeHead(200, jsonHead);
@@ -448,7 +453,8 @@ router.all("/create", function(req, res) {
             ih = parsed.infoHash.toLowerCase()
         } catch(e) { return onErr(e) }
 
-        createEngine(ih, { torrent: parsed }, function(err, res) { 
+        holdEngine(ih, res);
+        createEngine(ih, { torrent: parsed }, function(err, res) {
             if (err) onErr(err)
             else onSuccess(res)
         })
@@ -480,8 +486,14 @@ function handleTorrent(req, res, next) {
     var u = url.parse(req.url, true);
     var trackers = u.query.tr && [].concat(u.query.tr)
     var fileMustInclude = parseFileMustInclude(u.query.f && [].concat(u.query.f))
+    var ih = u.pathname.split("/")[1] || "";
+    if (ih.match(IH_REGEX)) holdEngine(ih.toLowerCase(), res);
+    var gone = false;
+    res.on("close", function() { gone = true });
     openPath(u.pathname, trackers, fileMustInclude, function(err, handle, e)
     {
+        // the client left while we were waiting for the metadata. 'close' won't come again, so a stream opened now would never be closed
+        if (gone) return;
         if (err) {
             res.statusCode = err.statusCode || 500;
             if (res.statusCode >= 500) console.error(err);
@@ -767,12 +779,33 @@ new Counter(EngineFS, "stream-open", "stream-close", function(hash, idx) { retur
         Emit(["stream-inactive",hash,idx])
 }, function() { return EngineFS.STREAM_TIMEOUT });
 
-new Counter(EngineFS, "stream-open", "stream-close", function(hash, idx) { return hash }, function(hash) {
+var streamed = new Counter(EngineFS, "stream-open", "stream-close", function(hash, idx) { return hash }, function(hash) {
     Emit(["engine-active",hash]);
 }, function(hash) {  
     if (existsEngine(hash))
         Emit(["engine-inactive",hash]);
 }, function() { return EngineFS.ENGINE_TIMEOUT }); // Keep engines active for STREAM_TIMEOUT * 60
+
+// The counter above starts with the first stream. Without this one, an engine whose client left before there was one (e.g. because the
+// metadata took too long) would run until the server exits
+new Counter(EngineFS, "engine-request", "engine-request-end", function(hash) { return hash }, function() { }, function(hash) {
+    if (existsEngine(hash) && !streamed.has(hash))
+        Emit(["engine-inactive",hash]);
+}, function() { return EngineFS.UNUSED_ENGINE_TIMEOUT });
+
+// Keeps the engine for as long as the client waits for this response
+function holdEngine(infoHash, res)
+{
+    var done = false;
+    var end = function() {
+        if (done) return;
+        done = true;
+        EngineFS.emit("engine-request-end", infoHash);
+    };
+    EngineFS.emit("engine-request", infoHash);
+    res.on("finish", end);
+    res.on("close", end);
+}
 
 new Counter(EngineFS, "stream-created", "stream-cached", function(hash, idx) { return hash }, function() { }, function(hash) {  
     if (existsEngine(hash))
